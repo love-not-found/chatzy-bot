@@ -1,0 +1,111 @@
+name: Docker image
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Extra image tag (e.g. v0.1.0). 'latest' and the commit SHA are always applied."
+        type: string
+        required: false
+        default: ""
+      push:
+        description: "Push the image to the Forgejo container registry"
+        type: boolean
+        default: true
+
+concurrency:
+  group: docker-image-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: git.hellish.dev
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: https://data.forgejo.org/actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: https://github.com/oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - run: bun install --frozen-lockfile
+      - name: Install Chromium for integration tests
+        run: bunx playwright install --with-deps chromium
+      - run: bun run typecheck
+      - run: bun run build:web
+      - run: bun test
+        env:
+          LOG_LEVEL: error
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: https://data.forgejo.org/actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set image name and validate extra tag
+        id: image
+        env:
+          EXTRA_TAG: ${{ inputs.tag }}
+        run: |
+          if [[ -n "$EXTRA_TAG" && ! "$EXTRA_TAG" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]]; then
+            echo "The extra tag must be a valid container image tag." >&2
+            exit 1
+          fi
+          printf 'name=%s/%s\n' "$REGISTRY" "${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - id: meta
+        uses: https://github.com/docker/metadata-action@v5
+        with:
+          images: ${{ steps.image.outputs.name }}
+          tags: |
+            type=raw,value=latest
+            type=sha,format=short
+            type=raw,value=${{ inputs.tag }},enable=${{ inputs.tag != '' }}
+
+      - name: Prepare build options
+        id: build
+        env:
+          METADATA: ${{ steps.meta.outputs.json }}
+        run: |
+          jq -er '
+            if (.tags | length) == 0 then error("No image tags generated") else
+              ([.tags[] | "--destination=" + .] +
+               [.labels | to_entries[] | "--label=" + .key + "=" + .value])
+              | "args=" + @sh
+            end
+          ' <<< "$METADATA" >> "$GITHUB_OUTPUT"
+
+      - name: Configure registry credentials
+        if: ${{ format('{0}', inputs.push) == 'true' }}
+        env:
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+        run: |
+          : "${REGISTRY_USER:?Set the REGISTRY_USER secret}"
+          : "${REGISTRY_TOKEN:?Set the REGISTRY_TOKEN secret}"
+          jq -ern --arg registry "$REGISTRY" '
+            ([env.REGISTRY_USER, env.REGISTRY_TOKEN] | join(":") | @base64) as $auth
+            | "DOCKER_AUTH_CONFIG=" + ({auths: {($registry): {auth: $auth}}} | tojson)
+          ' >> "$GITHUB_ENV"
+
+      - name: Build image with Kaniko
+        uses: docker://ghcr.io/osscontainertools/kaniko:v1.29.2-debug
+        with:
+          args: >-
+            --context=dir://. --dockerfile=Dockerfile
+            --no-push=${{ format('{0}', inputs.push) != 'true' }}
+            ${{ steps.build.outputs.args }}
+
+      - name: Summary
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          PUSHED: ${{ format('{0}', inputs.push) == 'true' }}
+        run: |
+          {
+            printf '### Docker image\n```\n%s\n```\nPushed: %s\n' "$TAGS" "$PUSHED"
+          } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
