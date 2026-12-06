@@ -3,7 +3,7 @@
 # Variables are passed explicitly: no env_file on the Portainer server is needed.
 services:
   chatzy-bot:
-    image: ghcr.io/love-not-found/chatzy-bot:latest
+    image: git.hellish.dev/love404/chatzy-bot:latest
     restart: unless-stopped
     environment:
       DISCORD_WEBHOOK_URL: "${DISCORD_WEBHOOK_URL}"

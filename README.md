@@ -117,11 +117,11 @@ docker compose up -d
 docker compose logs -f
 ```
 
-**Image:** `docker-compose.yml` uses the prebuilt `ghcr.io/love-not-found/chatzy-bot:latest`.
+**Image:** `docker-compose.yml` uses the prebuilt `git.hellish.dev/love404/chatzy-bot:latest`.
 - The image is built by the *Docker image* workflow. Start it from the GitHub Actions tab with *Run workflow*.
 - The workflow runs the tests, then pushes `latest`, a commit-SHA tag, and an optional custom tag.
 - To update the server, run `docker compose pull && docker compose up -d`.
-- If the package is private, first run `docker login ghcr.io` with a token that has `read:packages`.
+- If the package is private, first run `docker login git.hellish.dev` with a Forgejo token that has `read:package`.
 - To build from source instead, uncomment `build: .` in `docker-compose.yml` and run `docker compose up -d --build`.
 
 **Manual control:** open `http://<NOVNC_BIND>:6080/vnc.html` and log in with `VNC_PASSWORD` (max 8 characters).
